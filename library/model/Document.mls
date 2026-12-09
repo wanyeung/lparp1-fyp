@@ -27,10 +27,47 @@ module Document with
     let col = grid.headers.indexOf(y)
     { name: y, values: grid.rows.map(row => row.at(col)), paths: grid.rows.map((row, r) => if Primitive.imported(grid) then null else Primitive.cellPath(grid, r, col)) }
 
-  // Builds a chart node: finds the source table by key, takes the x column as labels and one series per y with each value cell path. A missing table or column gives a `missing` node.
+  fun channel(c) = if c is {} then c.field is Str else false
+
+  // A Vega-Lite-style spec the prototype can draw: a bar mark over a table value, with a field on x and on y.
+  fun barSpec(spec) =
+    if spec.mark != "bar" then false
+    else if Primitive.isTable(spec.values) == false then false
+    else if spec.encoding is {} then
+      if channel(spec.encoding.x) then channel(spec.encoding.y) else false
+    else false
+
+  // Where one cell of the spec's data was written: the table that holds that very row. A row the program computed, or one imported from another file, has no path and cannot be dragged.
+  fun rowPath(available, row, col) =
+    let hits = Primitive.holding(available, row)
+    if hits.length == 0 then null
+    else if Primitive.imported(hits.0) then null
+    else Primitive.cellPath(hits.0, hits.0.rows.indexOf(row), col)
+
+  // Builds a chart node from a bar spec. The data is the table value itself, so labels and values come from it; each value's path comes from the table that holds its row. Quantitative on x draws horizontal bars (`bar`), on y vertical bars (`column`), as in Vega-Lite.
+  fun barNode(key, name, spec, available) =
+    let across = spec.encoding.x.measure == "quantitative"
+    let measured = if across then spec.encoding.x.field else spec.encoding.y.field
+    let category = if across then spec.encoding.y.field else spec.encoding.x.field
+    let header = spec.values.0
+    let rows = spec.values.slice(1)
+    let col = header.indexOf(measured)
+    let at = header.indexOf(category)
+    let owners = Primitive.holding(available, rows.at(0))
+    if col < 0 then missing(key)
+    else if at < 0 then missing(key)
+    else
+      { kind: "chart", key: key, name: name, path: [key], chart: if across then "bar" else "column",
+        source: if owners.length > 0 then owners.0.key else "", x: category,
+        labels: rows.map(row => row.at(at)),
+        series: [{ name: measured, values: rows.map(row => row.at(col)), paths: rows.map(row => rowPath(available, row, col)) }] }
+
+  // Builds a chart node: finds the source table by key, takes the x column as labels and one series per y with each value cell path. A missing table or column gives a `missing` node. A spec with a `mark` goes to `barNode`.
   fun chartNode(key, name, spec, available) =
     let hits = Primitive.find(available, spec.source).filter(p => p.kind == "table")
-    if hits.length == 0 then missing(key)
+    if spec.mark is Str then
+      if barSpec(spec) then barNode(key, name, spec, available) else missing(key)
+    else if hits.length == 0 then missing(key)
     else if hits.0.headers.indexOf(spec.x) < 0 then missing(key)
     else
       { kind: "chart", key: key, name: name, path: [key], chart: spec.chart, source: spec.source, x: spec.x,
