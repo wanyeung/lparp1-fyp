@@ -16,4 +16,11 @@ val summary = [
   [mean(trials, 1), mean(trials, 2)]
 ]
 
-val lengths = { chart: "Bar", source: "trials", x: "trial", ys: ["length"] }
+val lengths = {
+  mark: "bar",
+  values: trials,
+  encoding: {
+    x: { field: "length", measure: "quantitative" },
+    y: { field: "trial", measure: "ordinal" }
+  }
+}

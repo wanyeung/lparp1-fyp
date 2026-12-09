@@ -101,6 +101,24 @@ test('a chart point knows the source cell behind it, and a drag becomes an ordin
   assert.equal(Controller.edit({ ...edit, source }).source, source.replace('["b", 2]', '["b", 3]'))
 })
 
+test('a Vega-Lite-style bar spec reads the table value itself, and a drag writes back to the cell behind each bar', () => {
+  const value = [['m', 'v'], ['a', 1.5], ['b', 2]]
+  const sales = Primitive.make('sales', value)
+  const across = { mark: 'bar', values: value, encoding: { x: { field: 'v', measure: 'quantitative' }, y: { field: 'm', measure: 'nominal' } } }
+  const upright = { ...across, encoding: { x: across.encoding.y, y: across.encoding.x } }
+  const computed = { ...across, values: [value[0], ['c', 9]] }
+  const specs = [['h', across], ['u', upright], ['k', computed], ['bad', { ...across, mark: 'arc' }]].map(([key, spec]) => Primitive.make(key, spec))
+  const [h, u, k, bad] = Document.tree(Document.ofFile('f.mls', specs), [sales, ...specs]).children
+  assert.deepEqual([h.kind, h.chart, h.source, h.labels, h.series[0].values], ['chart', 'bar', 'sales', ['a', 'b'], [1.5, 2]])
+  assert.equal(u.chart, 'column')
+  assert.deepEqual(h.series[0].paths, [['sales', 1, 1], ['sales', 2, 1]])
+  assert.deepEqual(k.series[0].paths, [null])
+  assert.equal(bad.kind, 'missing')
+  const bars = Marks.barsOf(h.series[0], h.labels)
+  const source = 'val sales = [\n  ["m", "v"],\n  ["a", 1.5],\n  ["b", 2]\n]\n'
+  assert.equal(Controller.edit({ ...Marks.toEdit({ path: bars[1].path, value: '3' }), source }).source, source.replace('["b", 2]', '["b", 3]'))
+})
+
 test('a point that is not a number cannot be dragged', () => {
   const bars = Marks.barsOf({ name: 'v', values: [1, null, 'x'], paths: [['t', 1, 1], ['t', 2, 1], ['t', 3, 1]] }, ['a', 'b', 'c'])
   assert.deepEqual(bars.map((b) => [b.value, b.editable]), [[1, true], [null, false], [null, false]])

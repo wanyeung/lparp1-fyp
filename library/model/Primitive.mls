@@ -21,7 +21,11 @@ module Primitive with
 
   fun withOrigin(p, file) = { ...p, origin: file }
 
-  fun isChart(value) = value.chart is Str
+  // The old form names its family in `chart`; the Vega-Lite-style form names its mark in `mark`.
+  fun isChart(value) =
+    if value.chart is Str then true
+    else if value.mark is Str then true
+    else false
 
   fun node(key, path, kind, headers, rows, children) =
     { key: key, name: key, kind: kind, path: path, headers: headers, rows: rows, children: children }
@@ -61,6 +65,12 @@ module Primitive with
     if leaf.kind == "table" then leaf.path.concat([row + 1, col])
     else if leaf.kind == "list" then leaf.path.concat([row])
     else leaf.path
+
+  // Finds the table node that holds this very row (the same array, not an equal one) at any depth; the first hit wins.
+  fun holding(primitives, row) =
+    let top = primitives.filter(p => p.kind == "table" && p.rows.includes(row))
+    if top.length > 0 then [top.0]
+    else primitives.flatMap(p => holding(p.children, row)).slice(0, 1)
 
   // Finds a node by key at any depth; the first hit wins.
   fun find(primitives, key) =
