@@ -53,6 +53,7 @@ test('case 03 reads shared tables as read-only imports that name their source fi
   const chart = await node('complex-usecases/case03/Summary.mls', 'cumulativeChart')
   assert.equal(chart.series.length, 3)
   assert.equal(chart.series[0].paths[0], null)
+  assert.equal(chart.origin, './shared/Portfolio.mls')
 })
 
 test('case 03: the analysis has numbered sections and the brief states a conclusion from the data', async () => {

@@ -34,6 +34,7 @@ module Document with
     else if hits.0.headers.indexOf(spec.x) < 0 then missing(key)
     else
       { kind: "chart", key: key, name: name, path: [key], chart: spec.chart, source: spec.source, x: spec.x,
+        origin: if hits.0.origin is Str then hits.0.origin else "",
         labels: hits.0.rows.map(row => row.at(hits.0.headers.indexOf(spec.x))),
         series: spec.ys.map(y => column(hits.0, y)) }
 

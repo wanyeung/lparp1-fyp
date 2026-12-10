@@ -12,6 +12,6 @@ th{font:400 11px system-ui,sans-serif;color:#555;text-align:right;border:0;borde
 td{padding:8px;border:0;border-bottom:1px solid #0002;text-align:right}
 th:first-child,td:first-child{text-align:left}
 .muted{color:#555}
-.track.edit,.col-track.edit,.dot.edit{pointer-events:none}
+.edit{pointer-events:none}
 .move button{border-color:#222;color:#1a1a1a}
 </style>`

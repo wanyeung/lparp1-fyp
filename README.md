@@ -89,8 +89,8 @@ _Built by developers, readable by everyone._
    - Init: `Document.ofFile` decides what to show and `Document.tree` forms the tree. Render: `Document.focus` takes the part of the tree under the cursor before `Html.generateHtml`.
    - Every node remembers its `path`, for example `["variableNameA", "listNameB", 0, 0]`. `Source.locate` follows that path through the text of the file and `SourceEdit` rewrites the one value it finds.
    - A `val` that is a record (`val x = { ... }`) is a block, a group of nodes, with no extra code. A block can hold tables, lists, values and more blocks.
-   - A value imported from another file is read only and links to its source. A name that starts with `_`, such as `_dataA`, is not shown but charts can still read it. The top-level values can be reordered.
-   - Chart editing is mostly unchanged; the duplicated chart code is removed and everything goes through `Marks.js` (mostly Owen's, with parts of Peter's version): `Marks.js` → `Controller.edit` → `Source.locate` → `SourceEdit.at` → write back to the file → render again.
+   - A value imported from another file is read only and links to its source. A name that starts with `_`, such as `_dataA`, is not shown but charts can still read it, and the chart shows that same source file. The top-level values can be reordered.
+   - Charts are drawn with D3 in `Marks.js`. A drag still becomes an ordinary cell edit: `Marks.js` → `Controller.edit` → `Source.locate` → `SourceEdit.at` → write back to the file → render again.
    - Both hosts follow the same layout. The VS Code host is split into commands and services. The browser host now compiles in the page, has a home screen of saved documents with the use cases preloaded, and shows documents read only.
    - See `library/model/Doc.md` for how the tree works.
 

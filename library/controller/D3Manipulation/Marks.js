@@ -5,6 +5,50 @@ const CATEGORY_TYPES = ['bar', 'column', 'pie', 'donut', 'radar'];
 const SERIES_TYPES = ['line', 'area', 'step', 'scatter', 'lollipop'];
 const TYPES = [...CATEGORY_TYPES, ...SERIES_TYPES];
 
+function d3() {
+  const lib = globalThis.d3;
+  if (!lib || typeof lib.select !== 'function') throw new Error('D3 is not loaded');
+  return lib;
+}
+
+// VbD's d3-context-menu, for D3 7: the event arrives as the listener argument.
+// https://github.com/BahadorSaket/VbD/blob/master/js/AdditionalWidgets/d3-context-menu.js
+function contextMenu(lib) {
+  return function (menu) {
+    return function (event, data) {
+      const mark = event.target ? lib.select(event.target).datum() : data;
+      const items = typeof menu === 'function' ? menu(mark || data) : menu;
+      const update = lib.select('body').selectAll('.d3-context-menu').data([1]);
+      const box = update.enter().append('div').attr('class', 'd3-context-menu').merge(update);
+      box.html('');
+      box.append('ul').selectAll('li').data(items).enter().append('li')
+        .text((item) => (typeof item.title === 'string' ? item.title : item.title(mark || data)))
+        .on('click', (click, item) => {
+          click.stopPropagation();
+          item.action(click.currentTarget, mark || data);
+          box.style('display', 'none');
+        });
+      lib.select('body').on('click.d3-context-menu', () => box.style('display', 'none'));
+      box.style('left', event.clientX + 'px').style('top', event.clientY + 'px').style('display', 'block');
+      event.preventDefault();
+      event.stopPropagation();
+    };
+  };
+}
+
+function markMenu(mark, chooseType) {
+  const items = [];
+  if (mark && mark.label != null) {
+    const where = Array.isArray(mark.path) ? mark.path.join(' · ') : '';
+    items.push({
+      title: mark.label + ' · ' + shown(mark.value) + (where ? ' · ' + where : ''),
+      action() {},
+    });
+  }
+  for (const name of TYPES) items.push({ title: name, action() { chooseType(name); } });
+  return items;
+}
+
 function el(tag, attrs, children) {
   const node = document.createElement(tag);
   const props = attrs || {};
@@ -25,30 +69,13 @@ function el(tag, attrs, children) {
   return node;
 }
 
-function svgEl(tag, attrs) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  Object.keys(attrs || {}).forEach((key) => node.setAttribute(key, String(attrs[key])));
-  return node;
-}
-
-function svgText(x, y, anchor, text) {
-  const node = svgEl('text', { x, y, 'text-anchor': anchor, 'font-size': 10, fill: 'currentColor' });
-  node.textContent = text;
-  return node;
-}
-
-function tooltip(text) {
-  const node = svgEl('title', {});
-  node.textContent = text;
-  return node;
-}
-
 function shown(value) {
   return value == null ? '—' : String(value);
 }
 
-function rounded(value) {
-  return String(Math.round(value * 100) / 100);
+function roundTo(value, decimals) {
+  const factor = 10 ** (decimals || 0);
+  return Math.round(value * factor) / factor;
 }
 
 function chartScale(chart) {
@@ -56,22 +83,10 @@ function chartScale(chart) {
   return Math.max(1, ...values, 0) * 1.25;
 }
 
-function polylinePoints(points, stepped) {
-  if (!points.length) return '';
-  if (!stepped) return points.map((point) => point.x + ',' + point.y).join(' ');
-  const parts = [points[0].x + ',' + points[0].y];
-  for (let index = 1; index < points.length; index += 1) {
-    parts.push(points[index].x + ',' + points[index - 1].y);
-    parts.push(points[index].x + ',' + points[index].y);
-  }
-  return parts.join(' ');
-}
-
 function isNumber(label) {
   return String(label).trim() !== '' && Number.isFinite(Number(label));
 }
 
-// Shared scale of all series: a numeric x axis when every label is a number, else the index; y always includes 0 and negatives.
 function seriesFrame(chart) {
   const width = 640;
   const height = 250;
@@ -97,225 +112,160 @@ function seriesFrame(chart) {
   };
 }
 
-function seriesGrid(svg, frame) {
-  [0, 0.25, 0.5, 0.75, 1].forEach((fraction) => {
-    const value = frame.ymin + fraction * (frame.ymax - frame.ymin);
-    const y = frame.py(value);
-    svg.append(svgEl('line', { x1: frame.left, y1: y, x2: frame.width - frame.right, y2: y, class: 'grid' }));
-    svg.append(svgText(frame.left - 6, y + 3, 'end', rounded(value)));
-  });
-  svg.append(svgEl('line', { x1: frame.left, y1: frame.py(0), x2: frame.width - frame.right, y2: frame.py(0), class: 'zero' }));
-  if (frame.numeric) {
-    [0, 0.25, 0.5, 0.75, 1].forEach((fraction) => {
-      const value = frame.xmin + fraction * (frame.xmax - frame.xmin);
-      svg.append(svgText(frame.px(value), frame.height - 8, 'middle', rounded(value)));
-    });
-  } else {
-    frame.labels.forEach((label, index) => svg.append(svgText(frame.px(frame.xs[index]), frame.height - 8, 'middle', String(label))));
-  }
+function bindDrag(lib, node, onMove, onEnd) {
+  node.call(lib.drag()
+    .on('start', (event) => { if (event.sourceEvent) event.sourceEvent.preventDefault(); })
+    .on('drag', (event) => { if (!state.editing) onMove(event); })
+    .on('end', () => { if (!state.editing) onEnd(); }));
 }
 
-// Draws every series of a line-like chart in one SVG with a legend and per-point drag.
-function renderSeries(chart, type) {
+function pointerValue(lib, event, svg, invert, bar, clamp) {
+  const point = lib.pointer(event.sourceEvent, svg);
+  const raw = invert(point);
+  if (!Number.isFinite(raw)) return bar.value || 0;
+  return roundTo(clamp(raw), bar.decimals);
+}
+
+function drawBars(chart) {
+  const lib = d3();
+  const width = 640;
+  const row = 26;
+  const left = 150;
+  const right = 64;
+  const height = Math.max(row, chart.bars.length * row + 8);
+  const scale = chartScale(chart);
+  const x = lib.scaleLinear().domain([0, scale]).range([left, width - right]);
+  const svg = lib.create('svg').attr('viewBox', '0 0 ' + width + ' ' + height).attr('class', 'series bars').attr('role', 'img').attr('aria-label', chart.title || '');
+  chart.bars.forEach((bar, index) => {
+    const y = 6 + index * row;
+    const value = Math.max(0, bar.value || 0);
+    svg.append('text').attr('x', left - 8).attr('y', y + 13).attr('text-anchor', 'end').text(bar.label);
+    const rect = svg.append('rect')
+      .datum(bar)
+      .attr('class', bar.editable ? 'bar edit' : 'bar')
+      .attr('x', x(0))
+      .attr('y', y)
+      .attr('width', Math.max(0, x(value) - x(0)))
+      .attr('height', 16);
+    const label = svg.append('text').attr('x', width - 8).attr('y', y + 13).attr('text-anchor', 'end').text(shown(bar.value));
+    if (!bar.editable) return;
+    let shownValue = bar.value;
+    bindDrag(lib, rect, (event) => {
+      shownValue = pointerValue(lib, event, svg.node(), (point) => x.invert(point[0]), bar, (raw) => Math.min(scale, Math.max(0, raw)));
+      rect.attr('width', Math.max(0, x(shownValue) - x(0)));
+      label.text(String(shownValue));
+    }, () => postPatch(bar, shownValue));
+  });
+  return svg.node();
+}
+
+function drawColumns(chart) {
+  const lib = d3();
+  const width = 640;
+  const height = 220;
+  const left = 36;
+  const right = 12;
+  const top = 16;
+  const bottom = 36;
+  const scale = chartScale(chart);
+  const band = lib.scaleBand().domain(chart.bars.map((_, index) => String(index))).range([left, width - right]).padding(0.25);
+  const y = lib.scaleLinear().domain([0, scale]).range([height - bottom, top]);
+  const svg = lib.create('svg').attr('viewBox', '0 0 ' + width + ' ' + height).attr('class', 'series').attr('role', 'img').attr('aria-label', chart.title || '');
+  svg.append('line').attr('class', 'grid').attr('x1', left).attr('x2', width - right).attr('y1', y(0)).attr('y2', y(0));
+  chart.bars.forEach((bar, index) => {
+    const value = Math.max(0, bar.value || 0);
+    const rect = svg.append('rect')
+      .datum(bar)
+      .attr('class', bar.editable ? 'col edit' : 'col')
+      .attr('x', band(String(index)))
+      .attr('y', y(value))
+      .attr('width', band.bandwidth())
+      .attr('height', Math.max(0, y(0) - y(value)))
+      .attr('fill', SLICE_COLORS[0]);
+    svg.append('text').attr('x', band(String(index)) + band.bandwidth() / 2).attr('y', height - 10).attr('text-anchor', 'middle').text(bar.label);
+    const label = svg.append('text').attr('x', band(String(index)) + band.bandwidth() / 2).attr('y', y(value) - 4).attr('text-anchor', 'middle').text(shown(bar.value));
+    if (!bar.editable) return;
+    let shownValue = bar.value;
+    bindDrag(lib, rect, (event) => {
+      shownValue = pointerValue(lib, event, svg.node(), (point) => y.invert(point[1]), bar, (raw) => Math.min(scale, Math.max(0, raw)));
+      rect.attr('y', y(shownValue)).attr('height', Math.max(0, y(0) - y(shownValue)));
+      label.attr('y', y(shownValue) - 4).text(String(shownValue));
+    }, () => postPatch(bar, shownValue));
+  });
+  return svg.node();
+}
+
+function drawSeries(chart, type) {
+  const lib = d3();
   const frame = seriesFrame(chart);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + frame.width + ' ' + frame.height, class: 'series', role: 'img', 'aria-label': chart.title });
-  seriesGrid(svg, frame);
-  const baseline = frame.py(0);
+  const svg = lib.create('svg').attr('viewBox', '0 0 ' + frame.width + ' ' + frame.height).attr('class', 'series').attr('role', 'img').attr('aria-label', chart.title || '');
+  const y = lib.scaleLinear().domain([frame.ymin, frame.ymax]).range([frame.height - frame.bottom, frame.top]);
+  [0, 0.25, 0.5, 0.75, 1].forEach((fraction) => {
+    const value = frame.ymin + fraction * (frame.ymax - frame.ymin);
+    svg.append('line').attr('class', 'grid').attr('x1', frame.left).attr('x2', frame.width - frame.right).attr('y1', y(value)).attr('y2', y(value));
+    svg.append('text').attr('x', frame.left - 6).attr('y', y(value) + 3).attr('text-anchor', 'end').text(String(Math.round(value * 100) / 100));
+  });
+  svg.append('line').attr('class', 'zero').attr('x1', frame.left).attr('x2', frame.width - frame.right).attr('y1', y(0)).attr('y2', y(0));
+  frame.labels.forEach((label, index) => {
+    svg.append('text').attr('x', frame.px(frame.xs[index])).attr('y', frame.height - 8).attr('text-anchor', 'middle').text(String(label));
+  });
   chart.series.forEach((entry, order) => {
     const color = SLICE_COLORS[order % SLICE_COLORS.length];
     const points = entry.bars
-      .map((bar, index) => ({ bar, x: frame.px(frame.xs[index]), y: bar.value == null ? null : frame.py(bar.value) }))
-      .filter((point) => point.y !== null);
-    const line = polylinePoints(points, type === 'step');
-    if (type === 'area' && points.length) {
-      const area = points[0].x + ',' + baseline + ' ' + line + ' ' + points[points.length - 1].x + ',' + baseline;
-      svg.append(svgEl('polygon', { points: area, class: 'area', fill: color }));
-    }
-    if (type === 'lollipop') {
-      points.forEach((point) => {
-        svg.append(svgEl('line', { x1: point.x, y1: baseline, x2: point.x, y2: point.y, class: 'stem', stroke: color }));
-      });
-    }
-    if ((type === 'line' || type === 'area' || type === 'step') && line) {
-      svg.append(svgEl('polyline', { points: line, class: 'line', stroke: color }));
+      .map((bar, index) => ({ bar, x: frame.px(frame.xs[index]), y: bar.value == null ? null : y(bar.value) }))
+      .filter((point) => point.y != null);
+    if ((type === 'area' || type === 'line' || type === 'step') && points.length) {
+      const line = lib.line().x((point) => point.x).y((point) => point.y);
+      if (type === 'step') line.curve(lib.curveStep);
+      if (type === 'area') {
+        const area = lib.area().x((point) => point.x).y0(y(0)).y1((point) => point.y);
+        svg.append('path').attr('class', 'area').attr('fill', color).attr('d', area(points));
+      }
+      svg.append('path').attr('class', 'line').attr('fill', 'none').attr('stroke', color).attr('d', line(points));
     }
     points.forEach((point) => {
-      const dot = svgEl('circle', {
-        cx: point.x,
-        cy: point.y,
-        r: point.bar.editable ? 5 : 3.5,
-        class: point.bar.editable ? 'dot edit' : 'dot',
-        fill: color,
-      });
-      if (point.bar.editable) bindPointDrag(svg, dot, point.bar, frame);
-      dot.append(tooltip(entry.name + ' · ' + point.bar.label + ': ' + point.bar.value));
-      svg.append(dot);
+      if (type === 'lollipop') {
+        svg.append('line').attr('class', 'stem').attr('stroke', color).attr('x1', point.x).attr('x2', point.x).attr('y1', y(0)).attr('y2', point.y);
+      }
+      const dot = svg.append('circle')
+        .datum(point.bar)
+        .attr('class', point.bar.editable ? 'dot edit' : 'dot')
+        .attr('cx', point.x)
+        .attr('cy', point.y)
+        .attr('r', point.bar.editable ? 5 : 3.5)
+        .attr('fill', color);
+      dot.append('title').text(entry.name + ' · ' + point.bar.label + ': ' + shown(point.bar.value));
+      if (!point.bar.editable) return;
+      let shownValue = point.bar.value;
+      bindDrag(lib, dot, (event) => {
+        shownValue = pointerValue(lib, event, svg.node(), (at) => y.invert(at[1]), point.bar, (raw) => raw);
+        dot.attr('cy', y(shownValue));
+      }, () => postPatch(point.bar, shownValue));
     });
   });
-  return el('div', {}, [svg, seriesLegend(chart)]);
+  return svg.node();
 }
 
-function seriesLegend(chart) {
-  return el('div', { class: 'legend' }, chart.series.map((entry, index) => el('span', {}, [swatch(index), entry.name])));
-}
-
-// Turns a drag of one point into an edit message for that cell path.
-function bindPointDrag(svg, dot, bar, frame) {
-  dot.addEventListener('pointerdown', (event) => {
-    if (state.editing) return;
-    event.preventDefault();
-    try { dot.setPointerCapture(event.pointerId); } catch (error) { /* the pointer can still move */ }
-    let value = bar.value;
-    const move = (pointer) => {
-      const rect = svg.getBoundingClientRect();
-      const y = rect.height <= 0 ? frame.py(bar.value) : ((pointer.clientY - rect.top) / rect.height) * frame.height;
-      const ratio = Math.min(1, Math.max(0, (frame.height - frame.bottom - y) / (frame.height - frame.top - frame.bottom)));
-      const factor = 10 ** (bar.decimals || 0);
-      value = Math.round((frame.ymin + ratio * (frame.ymax - frame.ymin)) * factor) / factor;
-      dot.setAttribute('cy', String(frame.py(value)));
-    };
-    const stop = () => {
-      dot.removeEventListener('pointermove', move);
-      dot.removeEventListener('pointerup', stop);
-      postPatch(bar, value);
-    };
-    dot.addEventListener('pointermove', move);
-    dot.addEventListener('pointerup', stop);
-    move(event);
-  });
-}
-
-function renderColumns(chart, scale) {
-  return el('div', { class: 'columns' }, chart.bars.map((bar) => {
-    const height = bar.value == null ? 0 : Math.max(0, Math.min(100, (Math.max(0, bar.value) / scale) * 100));
-    const track = el('div', { class: bar.editable ? 'col-track edit' : 'col-track' });
-    const fill = el('div', { class: 'col-fill' });
-    fill.style.height = height + '%';
-    track.append(fill);
-    const value = el('span', { class: 'col-value', text: shown(bar.value) });
-    if (bar.editable) bindColumnDrag(track, fill, value, bar, scale);
-    return el('div', { class: 'column' }, [
-      value,
-      track,
-      el('span', { class: 'col-label', text: bar.label }),
-    ]);
-  }));
-}
-
-function bindColumnDrag(track, fill, valueNode, bar, scale) {
-  track.addEventListener('pointerdown', (event) => {
-    if (state.editing) return;
-    event.preventDefault();
-    try { track.setPointerCapture(event.pointerId); } catch (error) { /* the pointer can still move */ }
-    let value = bar.value;
-    const move = (pointer) => {
-      const rect = track.getBoundingClientRect();
-      const ratio = rect.height <= 0 ? 0 : Math.min(1, Math.max(0, 1 - (pointer.clientY - rect.top) / rect.height));
-      const factor = 10 ** (bar.decimals || 0);
-      value = Math.round(ratio * scale * factor) / factor;
-      fill.style.height = Math.max(0, Math.min(100, (value / scale) * 100)) + '%';
-      valueNode.textContent = String(value);
-    };
-    const stop = () => {
-      track.removeEventListener('pointermove', move);
-      track.removeEventListener('pointerup', stop);
-      postPatch(bar, value);
-    };
-    track.addEventListener('pointermove', move);
-    track.addEventListener('pointerup', stop);
-    move(event);
-  });
-}
-
-function renderPie(chart, type) {
-  const width = 320;
-  const height = 320;
-  const cx = 160;
-  const cy = 150;
-  const outer = 110;
-  const inner = type === 'donut' ? 62 : 0;
+function drawPie(chart, type) {
+  const lib = d3();
   const parts = chart.bars.map((bar) => Math.max(0, bar.value || 0));
   const total = parts.reduce((sum, value) => sum + value, 0);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + width + ' ' + height, class: 'series square', role: 'img', 'aria-label': chart.title });
-  if (total <= 0) {
-    return el('p', { class: 'muted', text: 'This chart needs a positive value before a pie can be drawn.' });
-  }
-  let angle = -Math.PI / 2;
-  chart.bars.forEach((bar, index) => {
-    const sweep = (parts[index] / total) * Math.PI * 2;
-    if (sweep <= 0) return;
-    const end = angle + Math.min(sweep, Math.PI * 2 - 0.0001);
-    const path = svgEl('path', {
-      d: slicePath(cx, cy, outer, inner, angle, end),
-      fill: SLICE_COLORS[index % SLICE_COLORS.length],
-    });
-    path.append(tooltip(bar.label + ': ' + shown(bar.value)));
-    svg.append(path);
-    angle += sweep;
+  if (total <= 0) return el('p', { class: 'muted', text: 'This chart needs a positive value before a pie can be drawn.' });
+  const width = 320;
+  const height = 320;
+  const svg = lib.create('svg').attr('viewBox', '0 0 ' + width + ' ' + height).attr('class', 'series square').attr('role', 'img').attr('aria-label', chart.title || '');
+  const arcs = lib.pie().sort(null)(parts);
+  const arc = lib.arc().innerRadius(type === 'donut' ? 62 : 0).outerRadius(110);
+  arcs.forEach((item, index) => {
+    if (item.value <= 0) return;
+    svg.append('path')
+      .datum(chart.bars[index])
+      .attr('d', arc(item))
+      .attr('transform', 'translate(160,150)')
+      .attr('fill', SLICE_COLORS[index % SLICE_COLORS.length])
+      .append('title').text(chart.bars[index].label + ': ' + shown(chart.bars[index].value));
   });
-  return el('div', {}, [svg, legend(chart)]);
-}
-
-function slicePath(cx, cy, outer, inner, start, end) {
-  const large = end - start > Math.PI ? 1 : 0;
-  const ox0 = cx + outer * Math.cos(start);
-  const oy0 = cy + outer * Math.sin(start);
-  const ox1 = cx + outer * Math.cos(end);
-  const oy1 = cy + outer * Math.sin(end);
-  if (inner <= 0) {
-    return 'M ' + cx + ' ' + cy + ' L ' + ox0 + ' ' + oy0 + ' A ' + outer + ' ' + outer + ' 0 ' + large + ' 1 ' + ox1 + ' ' + oy1 + ' Z';
-  }
-  const ix0 = cx + inner * Math.cos(start);
-  const iy0 = cy + inner * Math.sin(start);
-  const ix1 = cx + inner * Math.cos(end);
-  const iy1 = cy + inner * Math.sin(end);
-  return 'M ' + ox0 + ' ' + oy0
-    + ' A ' + outer + ' ' + outer + ' 0 ' + large + ' 1 ' + ox1 + ' ' + oy1
-    + ' L ' + ix1 + ' ' + iy1
-    + ' A ' + inner + ' ' + inner + ' 0 ' + large + ' 0 ' + ix0 + ' ' + iy0
-    + ' Z';
-}
-
-function renderRadar(chart) {
-  const size = 320;
-  const cx = 160;
-  const cy = 150;
-  const radius = 108;
-  const count = chart.bars.length;
-  const scale = Math.max(1, ...chart.bars.map((bar) => Math.max(0, bar.value || 0)));
-  const svg = svgEl('svg', { viewBox: '0 0 ' + size + ' ' + size, class: 'series square', role: 'img', 'aria-label': chart.title });
-  if (!count) return el('p', { class: 'muted', text: 'This chart has no points.' });
-  [0.25, 0.5, 0.75, 1].forEach((ring) => {
-    const ringPoints = chart.bars.map((_, index) => {
-      const at = polar(cx, cy, radius * ring, index, count);
-      return at.x + ',' + at.y;
-    }).join(' ');
-    svg.append(svgEl('polygon', { points: ringPoints, class: 'grid' }));
-  });
-  const dots = chart.bars.map((bar, index) => {
-    const ratio = Math.max(0, bar.value || 0) / scale;
-    const at = polar(cx, cy, radius * ratio, index, count);
-    const edge = polar(cx, cy, radius, index, count);
-    svg.append(svgEl('line', { x1: cx, y1: cy, x2: edge.x, y2: edge.y, class: 'grid' }));
-    svg.append(svgText(edge.x, edge.y, 'middle', bar.label));
-    return { bar, at, index };
-  });
-  const outline = dots.map((dot) => dot.at.x + ',' + dot.at.y).join(' ');
-  svg.append(svgEl('polygon', { points: outline, class: 'area', fill: SLICE_COLORS[0] }));
-  svg.append(svgEl('polygon', { points: outline, class: 'line', stroke: SLICE_COLORS[0] }));
-  dots.forEach((dot) => {
-    const mark = svgEl('circle', {
-      cx: dot.at.x,
-      cy: dot.at.y,
-      r: dot.bar.editable ? 5 : 3.5,
-      class: dot.bar.editable ? 'dot edit' : 'dot',
-      fill: SLICE_COLORS[0],
-    });
-    if (dot.bar.editable) bindRadarDrag(svg, mark, dot.bar, scale, cx, cy, radius, dot.index, count);
-    mark.append(tooltip(dot.bar.label + ': ' + shown(dot.bar.value)));
-    svg.append(mark);
-  });
-  return el('div', {}, [svg, legend(chart)]);
+  return svg.node();
 }
 
 function polar(cx, cy, radius, index, count) {
@@ -323,35 +273,50 @@ function polar(cx, cy, radius, index, count) {
   return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle), angle };
 }
 
-function bindRadarDrag(svg, mark, bar, scale, cx, cy, radius, index, count) {
-  const spoke = polar(0, 0, 1, index, count);
-  mark.addEventListener('pointerdown', (event) => {
-    if (state.editing) return;
-    event.preventDefault();
-    try { mark.setPointerCapture(event.pointerId); } catch (error) { /* the pointer can still move */ }
-    let value = bar.value;
-    const move = (pointer) => {
-      const rect = svg.getBoundingClientRect();
-      const box = svg.viewBox.baseVal;
-      const px = ((pointer.clientX - rect.left) / rect.width) * box.width;
-      const py = ((pointer.clientY - rect.top) / rect.height) * box.height;
-      const projection = (px - cx) * spoke.x + (py - cy) * spoke.y;
-      const ratio = Math.min(1, Math.max(0, projection / radius));
-      const factor = 10 ** (bar.decimals || 0);
-      value = Math.round(ratio * scale * factor) / factor;
-      const at = polar(cx, cy, radius * ratio, index, count);
-      mark.setAttribute('cx', String(at.x));
-      mark.setAttribute('cy', String(at.y));
-    };
-    const stop = () => {
-      mark.removeEventListener('pointermove', move);
-      mark.removeEventListener('pointerup', stop);
-      postPatch(bar, value);
-    };
-    mark.addEventListener('pointermove', move);
-    mark.addEventListener('pointerup', stop);
-    move(event);
+function drawRadar(chart) {
+  const lib = d3();
+  const count = chart.bars.length;
+  if (!count) return el('p', { class: 'muted', text: 'This chart has no points.' });
+  const size = 320;
+  const cx = 160;
+  const cy = 150;
+  const radius = 108;
+  const scale = Math.max(1, ...chart.bars.map((bar) => Math.max(0, bar.value || 0)));
+  const svg = lib.create('svg').attr('viewBox', '0 0 ' + size + ' ' + size).attr('class', 'series square').attr('role', 'img').attr('aria-label', chart.title || '');
+  [0.25, 0.5, 0.75, 1].forEach((ring) => {
+    const points = chart.bars.map((_, index) => polar(cx, cy, radius * ring, index, count)).map((at) => at.x + ',' + at.y).join(' ');
+    svg.append('polygon').attr('class', 'grid').attr('points', points);
   });
+  const dots = chart.bars.map((bar, index) => {
+    const edge = polar(cx, cy, radius, index, count);
+    svg.append('line').attr('class', 'grid').attr('x1', cx).attr('y1', cy).attr('x2', edge.x).attr('y2', edge.y);
+    svg.append('text').attr('x', edge.x).attr('y', edge.y).attr('text-anchor', 'middle').text(bar.label);
+    return { bar, index, at: polar(cx, cy, radius * (Math.max(0, bar.value || 0) / scale), index, count) };
+  });
+  const outline = dots.map((dot) => dot.at.x + ',' + dot.at.y).join(' ');
+  svg.append('polygon').attr('class', 'area').attr('fill', SLICE_COLORS[0]).attr('points', outline);
+  svg.append('polygon').attr('class', 'line').attr('fill', 'none').attr('stroke', SLICE_COLORS[0]).attr('points', outline);
+  dots.forEach((dot) => {
+    const spoke = polar(0, 0, 1, dot.index, count);
+    const mark = svg.append('circle')
+      .datum(dot.bar)
+      .attr('class', dot.bar.editable ? 'dot edit' : 'dot')
+      .attr('cx', dot.at.x)
+      .attr('cy', dot.at.y)
+      .attr('r', dot.bar.editable ? 5 : 3.5)
+      .attr('fill', SLICE_COLORS[0]);
+    mark.append('title').text(dot.bar.label + ': ' + shown(dot.bar.value));
+    if (!dot.bar.editable) return;
+    let shownValue = dot.bar.value;
+    bindDrag(lib, mark, (event) => {
+      const [px, py] = lib.pointer(event.sourceEvent, svg.node());
+      const ratio = Math.min(1, Math.max(0, ((px - cx) * spoke.x + (py - cy) * spoke.y) / radius));
+      shownValue = roundTo(ratio * scale, dot.bar.decimals);
+      const at = polar(cx, cy, radius * ratio, dot.index, count);
+      mark.attr('cx', at.x).attr('cy', at.y);
+    }, () => postPatch(dot.bar, shownValue));
+  });
+  return svg.node();
 }
 
 function swatch(index) {
@@ -367,6 +332,10 @@ function legend(chart) {
   ])));
 }
 
+function seriesLegend(chart) {
+  return el('div', { class: 'legend' }, chart.series.map((entry, index) => el('span', {}, [swatch(index), entry.name])));
+}
+
 function postPatch(bar, value) {
   if (String(value) !== String(bar.expected) && String(value) !== String(bar.value)) {
     state.post({
@@ -380,75 +349,30 @@ function postPatch(bar, value) {
   }
 }
 
-function renderBar(bar, scale) {
-  const width = bar.value == null ? 0 : Math.max(0, Math.min(100, (bar.value / scale) * 100));
-  const track = el('div', { class: bar.editable ? 'track edit' : 'track computed' });
-  const fill = el('div', { class: 'fill' });
-  fill.style.width = width + '%';
-  track.append(fill);
-  const value = el('span', { class: 'bar-value', text: shown(bar.value) });
-  if (bar.editable) {
-    track.setAttribute('role', 'slider');
-    track.setAttribute('aria-label', 'Drag ' + bar.label);
-    bindDrag(track, fill, value, bar, scale);
-  }
-  return el('div', { class: 'bar-row' }, [
-    el('span', { class: 'bar-label', text: bar.label }),
-    track,
-    value,
-  ]);
+function drawCategory(chart, type) {
+  if (type === 'column') return drawColumns(chart);
+  if (type === 'pie' || type === 'donut') return drawPie(chart, type);
+  if (type === 'radar') return drawRadar(chart);
+  return drawBars(chart);
 }
 
-function bindDrag(track, fill, valueNode, bar, scale) {
-  track.addEventListener('pointerdown', (event) => {
-    if (state.editing) return;
-    event.preventDefault();
-    try { track.setPointerCapture(event.pointerId); } catch (error) { /* the pointer can still move */ }
-    let value = bar.value;
-    const move = (pointer) => {
-      const rect = track.getBoundingClientRect();
-      const ratio = rect.width <= 0 ? 0 : Math.min(1, Math.max(0, (pointer.clientX - rect.left) / rect.width));
-      const factor = 10 ** (bar.decimals || 0);
-      value = Math.round(ratio * scale * factor) / factor;
-      fill.style.width = Math.max(0, Math.min(100, (value / scale) * 100)) + '%';
-      valueNode.textContent = String(value);
-    };
-    const stop = () => {
-      track.removeEventListener('pointermove', move);
-      track.removeEventListener('pointerup', stop);
-      postPatch(bar, value);
-    };
-    track.addEventListener('pointermove', move);
-    track.addEventListener('pointerup', stop);
-    move(event);
-  });
-}
-
-function renderCategory(chart, type) {
-  const scale = chartScale(chart);
-  let plot;
-  if (type === 'column') plot = [renderColumns(chart, scale)];
-  else if (type === 'pie' || type === 'donut') plot = [renderPie(chart, type)];
-  else if (type === 'radar') plot = [renderRadar(chart)];
-  else plot = chart.bars.map((bar) => renderBar(bar, scale));
-  return el('div', {}, [el('h1', { text: chart.title }), ...plot]);
-}
-
-// Draws by family: one value per label, or a value along an axis.
 function renderChart(chart, type) {
   if (chart.error) return el('p', { class: 'missing', text: chart.error });
-  const series = chart.series.filter((entry) => entry.bars.length);
+  const series = (chart.series || []).filter((entry) => entry.bars && entry.bars.length);
   if (!series.length) return el('p', { class: 'muted', text: 'No chart data.' });
   const plot = SERIES_TYPES.includes(type)
-    ? [renderSeries({ ...chart, series }, type)]
-    : series.map((entry) => renderCategory({ title: entry.name, bars: entry.bars }, type));
+    ? [drawSeries({ ...chart, series }, type), seriesLegend(chart)]
+    : series.flatMap((entry) => {
+      const drawn = drawCategory({ title: entry.name, bars: entry.bars }, type);
+      return drawn.tagName === 'svg' ? [drawn, legend({ bars: entry.bars })] : [drawn];
+    });
+  const file = chart.file ? ' · ' + chart.file : '';
   return el('section', {}, [
-    el('p', { class: 'muted mono', text: chart.source + ' · ' + series.map((entry) => entry.name).join(', ') }),
+    el('p', { class: 'muted mono', text: (chart.source || '') + file + ' · ' + series.map((entry) => entry.name).join(', ') }),
     ...plot,
   ]);
 }
 
-// The family name from the source, lower-cased; an unknown name falls back to bar.
 function initialType(name) {
   const type = String(name).toLowerCase();
   return TYPES.includes(type) ? type : 'bar';
@@ -458,7 +382,6 @@ function decimalsOf(values) {
   return Math.max(0, ...values.map((value) => (String(value).split('.')[1] || '').length));
 }
 
-// One series as bars: label, value and the cell path to write back to.
 function barsOf(series, labels) {
   const decimals = decimalsOf(series.values);
   return labels.map((label, index) => {
@@ -479,33 +402,34 @@ function toEdit(message) {
   return { type: 'edit', path: message.path, kind: 'atom', header: false, row: 0, col: 0, text: message.value };
 }
 
-// Builds one model for the node, draws it and lets the reader switch the family.
 function mountChart(host, node) {
   const model = {
     title: node.name,
     source: node.source,
+    file: node.origin || '',
     series: node.series.map((series) => ({ name: series.name, bars: barsOf(series, node.labels) })),
   };
   let type = initialType(node.chart);
-  const draw = () => {
+  const paint = () => {
     const buttons = TYPES.map((name) => el('button', {
       type: 'button',
       class: name === type ? 'on' : '',
       text: name,
-      onclick: () => { type = name; draw(); },
+      onclick: () => { type = name; paint(); },
     }));
     host.replaceChildren(el('div', { class: 'type-row' }, buttons), renderChart(model, type));
   };
-  draw();
+  d3().select(host).on('contextmenu', contextMenu(d3())((mark) => markMenu(mark, (name) => { type = name; paint(); })));
+  paint();
 }
 
 function mount(root) {
   root.querySelectorAll('.chart[data-chart]').forEach((host) => mountChart(host, JSON.parse(host.getAttribute('data-chart'))));
 }
 
-if (typeof document !== 'undefined' && document.querySelectorAll) {
+if (typeof document !== 'undefined' && document.querySelectorAll && globalThis.d3) {
   state.post = (message) => api.postMessage(toEdit(message));
   mount(document);
 }
 
-export { svgEl, chartScale, polylinePoints, seriesFrame, renderSeries, renderColumns, bindColumnDrag, renderPie, slicePath, renderRadar, polar, bindRadarDrag, legend, postPatch, bindPointDrag, renderBar, bindDrag, renderChart, initialType, barsOf, toEdit, mount, TYPES };
+export { contextMenu, markMenu, postPatch, renderChart, barsOf, toEdit, mount, TYPES };

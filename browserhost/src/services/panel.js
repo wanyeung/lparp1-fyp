@@ -1,5 +1,5 @@
 // Owns the Document View panel: runs the source, picks what the cursor is on and paints the page in the iframe.
-import { Controller, Html, marks } from './library.js'
+import { Controller, Html, marks, d3 } from './library.js'
 import { run } from './runner.js'
 import { theme } from './theme.js'
 
@@ -12,7 +12,10 @@ const nonce = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join(
 export const html = (result, tree) => {
   const key = nonce()
   const page = result.ok ? Html.generateHtml(tree, key, marks) : Html.failure(result.error, key)
-  return page.replaceAll(' contenteditable="true"', '').replace('</head>', theme(key) + '</head>')
+  const library = d3.replaceAll('</script', '<\\/script')
+  const token = `<script type="module" nonce="${key}">`
+  const withD3 = page.replace(token, () => `<script nonce="${key}">${library}</script>${token}`)
+  return withD3.replaceAll(' contenteditable="true"', '').replace('</head>', theme(key) + '</head>')
 }
 
 export const paint = (editor, view) => {

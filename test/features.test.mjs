@@ -69,6 +69,9 @@ test('a record with a chart type is a chart, whatever its name', async () => {
   assert.deepEqual(kids[1].series.map((s) => s.name), ['units', 'price'])
   assert.deepEqual(kids[1].labels, ['Tea', 'Coffee'])
   assert.equal(kids[0].series[0].paths[0], null)
+  assert.equal(kids[0].origin, './table.mls')
+  const page = Html.generateHtml(result.tree, 'n', '')
+  assert.ok(page.includes('Defined in <button data-open="./table.mls">./table.mls</button>'))
 })
 
 test('a name that starts with an underscore is not shown, but charts can still read it', () => {
