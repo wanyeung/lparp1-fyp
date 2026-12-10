@@ -43,7 +43,7 @@ test('every module the browser host imports is served', async () => {
     for (const m of text.matchAll(/(?:from|import)\s*["'](\.[^"']+\.m?js)["']/g)) await visit(new URL(m[1], url).href)
   }
   await visit('http://localhost:18081/browserhost/src/main.js')
-  for (const extra of ['runtime/compiler/MLscript.mjs', 'runtime/std/Prelude.mls', 'runtime/std/Runtime.mls', 'runtime/std/Runtime.mjs', 'build/library/controller/D3Manipulation/Marks.js']) assert.ok((await fetch(`http://localhost:18081/${extra}`)).ok, extra)
+  for (const extra of ['runtime/compiler/MLscript.mjs', 'runtime/std/Prelude.mls', 'runtime/std/Runtime.mls', 'runtime/std/Runtime.mjs', 'build/library/controller/D3Manipulation/Marks.js', 'node_modules/d3/dist/d3.min.js']) assert.ok((await fetch(`http://localhost:18081/${extra}`)).ok, extra)
   server.kill()
   assert.deepEqual(missing, [])
   assert.ok(seen.size > 8)

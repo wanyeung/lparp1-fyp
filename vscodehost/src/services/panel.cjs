@@ -1,7 +1,7 @@
 // Owns the Document View panel: builds the open .mls file, picks what the cursor is on and paints the page.
 const vscode = require('vscode')
 const crypto = require('node:crypto')
-const { load, marks } = require('./library.cjs')
+const { load, marks, d3 } = require('./library.cjs')
 const { setting } = require('./settings.cjs')
 
 const state = { view: undefined, current: undefined, latest: undefined, shown: undefined }
@@ -21,8 +21,10 @@ const scoped = async (editor) => {
 const getHtmlForWebview = async (result, tree) => {
   const Html = await load('service/Html.mjs')
   const nonce = crypto.randomBytes(16).toString('hex')
-  if (!result.ok) return Html.failure(result.error, nonce)
-  return Html.generateHtml(tree, nonce, marks())
+  const html = !result.ok ? Html.failure(result.error, nonce) : Html.generateHtml(tree, nonce, marks())
+  const library = d3().replaceAll('</script', '<\\/script')
+  const token = `<script type="module" nonce="${nonce}">`
+  return html.replace(token, () => `<script nonce="${nonce}">${library}</script>${token}`)
 }
 
 let paints = 0

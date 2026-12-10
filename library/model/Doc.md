@@ -149,7 +149,7 @@ Several `ys` draw several series in one graph. Negative values and a numeric `x`
 
 ## Imported, hidden and reordered
 
-- **Imported is read only.** `val sales = table.grid` takes a value from another file. Its node gets `origin: "./table.mls"`, its cells are not editable and the chart `paths` over it are `null`, because the literal lives in the other file. The page offers to open that file instead.
+- **Imported is read only.** `val sales = table.grid` takes a value from another file. Its node gets `origin: "./table.mls"`, its cells are not editable and the chart `paths` over it are `null`, because the literal lives in the other file. The page offers to open that file instead. A chart copies that `origin` from the table it reads, so the same "Defined in" button is on the chart even when the table is hidden.
 - **A name that starts with `_` is not shown.** `Document.ofFile` skips it, but it is still in the list of available nodes, so `source: "_sales"` in a chart still works. Use it for helper values.
 - **Top-level values can be reordered.** `SourceEdit.move(source, name, dir)` swaps a `val` with its neighbour in the text. Functions are skipped and stay where they are.
 
@@ -167,8 +167,8 @@ document                                    document
 
 - A match keeps its ancestors, so you see where it lives.
 - A match on a block keeps everything under it.
-- A chart is kept when its **source** is picked, so editing a table shows its charts.
-- Nothing picked, or nothing matched, shows the whole tree.
+- A chart is kept when its **source** is picked, so editing a table shows its charts. Other charts stay on the page too, so the cursor does not have to sit on a chart declaration for the bars to be there.
+- Nothing picked, nothing matched, or a cursor that is only inside a note, shows the whole tree. A note introduces the file.
 
 ## Files
 

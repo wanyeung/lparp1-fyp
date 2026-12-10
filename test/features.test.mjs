@@ -69,6 +69,9 @@ test('a record with a chart type is a chart, whatever its name', async () => {
   assert.deepEqual(kids[1].series.map((s) => s.name), ['units', 'price'])
   assert.deepEqual(kids[1].labels, ['Tea', 'Coffee'])
   assert.equal(kids[0].series[0].paths[0], null)
+  assert.equal(kids[0].origin, './table.mls')
+  const page = Html.generateHtml(result.tree, 'n', '')
+  assert.ok(page.includes('Defined in <button data-open="./table.mls">./table.mls</button>'))
 })
 
 test('a name that starts with an underscore is not shown, but charts can still read it', () => {
@@ -87,6 +90,17 @@ test('a chart node follows the cursor like any other, and a missing table shows 
   assert.deepEqual(Document.names(tree), ['sales', 'c'])
   assert.deepEqual(Document.focus(tree, ['c']).children.map((n) => n.kind), ['chart'])
   assert.deepEqual(Document.focus(tree, ['sales']).children.map((n) => n.kind), ['table', 'chart'])
+})
+
+test('a note shows the whole file, and a cursor on another value still keeps the charts', () => {
+  const notes = { kind: 'text', key: 'notes', name: 'notes', path: ['notes'], text: '# Cafe' }
+  const cost = { kind: 'atom', key: 'fixedCost', name: 'fixedCost', path: ['fixedCost'] }
+  const units = { kind: 'chart', key: 'units', name: 'units', source: 'products', chart: 'Bar' }
+  const contribution = { kind: 'chart', key: 'contribution', name: 'contribution', source: 'contributions', chart: 'Bar' }
+  const file = { kind: 'document', children: [notes, cost, units, contribution] }
+  assert.equal(Document.focus(file, ['notes']).children.length, 4)
+  assert.deepEqual(Document.focus(file, ['fixedCost']).children.map((n) => n.kind), ['atom', 'chart', 'chart'])
+  assert.deepEqual(Document.focus(file, ['units']).children.map((n) => n.key), ['units', 'contribution'])
 })
 
 test('a chart point knows the source cell behind it, and a drag becomes an ordinary cell edit', () => {

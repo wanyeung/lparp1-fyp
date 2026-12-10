@@ -12,6 +12,9 @@ const until = async (ok) => {
   assert.ok(ok())
 }
 
+// D3 is inlined in a script, and its source contains ordinary words such as "floor".
+const visible = (html) => String(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+
 const setup = async (trusted = true, fixture = 'table.mls') => {
   const dir = await mkdtemp(path.join(root, 'build', 'vsx-'))
   const file = path.join(dir, 'demo.mls')
@@ -65,8 +68,8 @@ test('the manifest puts a button in the editor title bar and a Document View in 
   assert.ok(manifest.activationEvents.includes('onLanguage:mlscript'))
   assert.equal(manifest.contributes.views.mlstudio[0].type, 'webview')
   assert.equal(manifest.contributes.views.mlstudio[0].id, 'mlstudio.documentView')
-  assert.equal(manifest.contributes.viewsContainers.secondarySidebar[0].id, 'mlstudio')
-  assert.equal(manifest.contributes.viewsContainers.activitybar, undefined)
+  assert.equal(manifest.contributes.viewsContainers.activitybar[0].id, 'mlstudio')
+  assert.equal(manifest.contributes.viewsContainers.secondarySidebar, undefined)
   assert.equal(manifest.contributes.views.explorer, undefined)
   assert.equal(manifest.capabilities.untrustedWorkspaces.supported, 'limited')
 })
@@ -75,28 +78,28 @@ test('opening an .mls file brings up the side panel by itself, showing the bindi
   const s = await setup()
   assert.equal(s.id, 'mlstudio.documentView')
   assert.ok(s.executed.includes('workbench.view.extension.mlstudio'))
-  await until(() => s.view.webview.html.includes('Coffee') && !s.view.webview.html.includes('Engineering'))
+  await until(() => visible(s.view.webview.html).includes('Coffee') && !visible(s.view.webview.html).includes('Engineering'))
 })
 
 test('the panel follows the cursor: a variable, a function, or the whole file', async () => {
   const s = await setup()
-  await until(() => s.view.webview.html.includes('Coffee'))
+  await until(() => visible(s.view.webview.html).includes('Coffee'))
   const at = async (needle, expectHas, expectLacks) => {
     s.editor.selection = { active: s.text().indexOf(needle) }
     s.handlers.selection({ textEditor: s.editor })
-    await until(() => s.view.webview.html.includes(expectHas) && !s.view.webview.html.includes(expectLacks))
+    await until(() => visible(s.view.webview.html).includes(expectHas) && !visible(s.view.webview.html).includes(expectLacks))
   }
   await at('Coffee', 'Coffee', 'Engineering')
   await at('Design', 'Engineering', 'Coffee')
   await at('val total', 'total', 'Engineering')
   s.editor.selection = { active: s.text().indexOf('\n\nval teams') + 1 }
   s.handlers.selection({ textEditor: s.editor })
-  await until(() => s.view.webview.html.includes('Coffee') && s.view.webview.html.includes('Engineering'))
+  await until(() => visible(s.view.webview.html).includes('Coffee') && visible(s.view.webview.html).includes('Engineering'))
 })
 
 test('an edit made in the panel is written back to the file', async () => {
   const s = await setup()
-  await until(() => s.view.webview.html.includes('Coffee'))
+  await until(() => visible(s.view.webview.html).includes('Coffee'))
   await s.send({ type: 'edit', path: ['sales'], kind: 'table', row: 0, col: 1, text: '99' })
   assert.equal(s.edits.length, 1)
   assert.equal(s.edits[0].text, '99')
@@ -105,17 +108,17 @@ test('an edit made in the panel is written back to the file', async () => {
 
 test('nested structures: the panel keeps the parent section, follows a field, and writes a nested edit back', async () => {
   const s = await setup(true, 'nested.mls')
-  await until(() => s.view.webview.html.includes('Coffee') && s.view.webview.html.includes('Ann') && !s.view.webview.html.includes('Engineering'))
+  await until(() => visible(s.view.webview.html).includes('Coffee') && visible(s.view.webview.html).includes('Ann') && !visible(s.view.webview.html).includes('Engineering'))
   s.editor.selection = { active: s.text().indexOf('floor: 2') }
   s.handlers.selection({ textEditor: s.editor })
-  await until(() => s.view.webview.html.includes('floor') && s.view.webview.html.includes('owner') && s.view.webview.html.includes('inventory') && !s.view.webview.html.includes('Coffee'))
+  await until(() => visible(s.view.webview.html).includes('floor') && visible(s.view.webview.html).includes('owner') && visible(s.view.webview.html).includes('inventory') && !visible(s.view.webview.html).includes('Coffee'))
   await s.send({ type: 'edit', path: ['inventory', 'owner', 'floor'], kind: 'atom', row: 0, col: 0, text: '3' })
   assert.equal(s.edits.length, 1)
   assert.equal(s.edits[0].text, '3')
   assert.equal((await readFile(s.file, 'utf8')).slice(s.edits[0].range.start, s.edits[0].range.end), '2')
   s.editor.selection = { active: s.text().indexOf('size: 4') }
   s.handlers.selection({ textEditor: s.editor })
-  await until(() => s.view.webview.html.includes('size') && s.view.webview.html.includes('teams') && !s.view.webview.html.includes('floor'))
+  await until(() => visible(s.view.webview.html).includes('size') && visible(s.view.webview.html).includes('teams') && !visible(s.view.webview.html).includes('floor'))
 })
 
 test('the title bar button reveals the panel on demand', async () => {
@@ -127,17 +130,21 @@ test('the title bar button reveals the panel on demand', async () => {
 
 test('in a folder that is not trusted the panel asks for trust and builds nothing', async () => {
   const s = await setup(false)
-  await until(() => s.view.webview.html.includes('not trusted'))
-  assert.ok(!s.view.webview.html.includes('Coffee'))
+  await until(() => visible(s.view.webview.html).includes('not trusted'))
+  assert.ok(!visible(s.view.webview.html).includes('Coffee'))
 })
 
 test('charts are drawn by Marks.js, an imported table is read only, and its source opens on request', async () => {
   const s = await setup(true, 'chart.mls')
-  await until(() => s.view.webview.html.includes('data-chart'))
+  await until(() => visible(s.view.webview.html).includes('data-chart'))
   const html = s.view.webview.html
   assert.ok(html.includes('<script type="module"'))
   assert.ok(html.includes('function renderChart'))
-  assert.ok(!html.includes('<table'))
+  assert.ok(html.includes('D3 is not loaded'))
+  assert.equal(html.split('<script').length, 4)
+  assert.ok(visible(html).includes('Defined in'))
+  assert.ok(visible(html).includes('data-open="./table.mls"'))
+  assert.ok(!visible(html).includes('<table'))
   await s.send({ type: 'open', file: './table.mls' })
   assert.ok(s.opened.endsWith('table.mls'))
 })

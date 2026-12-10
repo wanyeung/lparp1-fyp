@@ -63,7 +63,7 @@ _Built by developers, readable by everyone._
 
 ## Usage
 
-- VS Code: run `npm run vscode` (needs the `code` command on your PATH). It opens `build/demo`, a copy of `test/fixtures`, in an Extension Development Host. Open an `.mls` file and the Document View appears in the Secondary Side Bar, following your cursor. Choose Trust if VS Code asks, because the extension runs your `.mls` code. Needs VS Code 1.104 or newer.
+- VS Code: run `npm run vscode`. It opens `build/demo`, a copy of `test/fixtures`, in an Extension Development Host, focused on `chart.mls`. The Document View appears in the side bar, following your cursor. Choose Trust if VS Code asks, because the extension runs your `.mls` code. Needs VS Code 1.85 or newer. If the `code` command is not on your PATH, the launcher uses the Visual Studio Code app in `/Applications`.
 - Browser: run `npm run browser` and open the address it prints (http://localhost:8080/ by default). Open an `.mls` or import a CSV, read the document, change the data in View source, and download the `.mls` or `.html`. The use cases in `test/fixtures/usecases/` are preloaded.
 
 ## Layout
@@ -89,8 +89,8 @@ _Built by developers, readable by everyone._
    - Init: `Document.ofFile` decides what to show and `Document.tree` forms the tree. Render: `Document.focus` takes the part of the tree under the cursor before `Html.generateHtml`.
    - Every node remembers its `path`, for example `["variableNameA", "listNameB", 0, 0]`. `Source.locate` follows that path through the text of the file and `SourceEdit` rewrites the one value it finds.
    - A `val` that is a record (`val x = { ... }`) is a block, a group of nodes, with no extra code. A block can hold tables, lists, values and more blocks.
-   - A value imported from another file is read only and links to its source. A name that starts with `_`, such as `_dataA`, is not shown but charts can still read it. The top-level values can be reordered.
-   - Chart editing is mostly unchanged; the duplicated chart code is removed and everything goes through `Marks.js` (mostly Owen's, with parts of Peter's version): `Marks.js` → `Controller.edit` → `Source.locate` → `SourceEdit.at` → write back to the file → render again.
+   - A value imported from another file is read only and links to its source. A name that starts with `_`, such as `_dataA`, is not shown but charts can still read it, and the chart shows that same source file. The top-level values can be reordered.
+   - Charts are drawn with D3 in `Marks.js`. A drag still becomes an ordinary cell edit: `Marks.js` → `Controller.edit` → `Source.locate` → `SourceEdit.at` → write back to the file → render again.
    - Both hosts follow the same layout. The VS Code host is split into commands and services. The browser host now compiles in the page, has a home screen of saved documents with the use cases preloaded, and shows documents read only.
    - See `library/model/Doc.md` for how the tree works.
 
