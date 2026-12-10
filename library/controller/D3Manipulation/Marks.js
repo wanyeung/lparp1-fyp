@@ -1,3 +1,6 @@
+// Draws the chart nodes from Document. D3 places the marks and reads the pointer.
+// The host inlines d3.min.js before this file, because the webview forbids a network load and an import.
+// MLscript still owns the numbers. A drag writes back through the cell path already stored on each bar.
 export const state = { editing: false, post: (message) => console.log(message) };
 
 const SLICE_COLORS = ['#3794ff', '#3fb950', '#e5a119', '#f14c4c', '#a371f7', '#39c5cf', '#d18616', '#73c991', '#db61a2', '#8b949e'];
@@ -5,6 +8,7 @@ const CATEGORY_TYPES = ['bar', 'column', 'pie', 'donut', 'radar'];
 const SERIES_TYPES = ['line', 'area', 'step', 'scatter', 'lollipop'];
 const TYPES = [...CATEGORY_TYPES, ...SERIES_TYPES];
 
+// The inlined D3 build attaches itself to globalThis. This file does not import it.
 function d3() {
   const lib = globalThis.d3;
   if (!lib || typeof lib.select !== 'function') throw new Error('D3 is not loaded');
@@ -36,6 +40,7 @@ function contextMenu(lib) {
   };
 }
 
+// The first row is the mark's label, value and source path. Choosing a type only redraws; the .mls record stays as it was.
 function markMenu(mark, chooseType) {
   const items = [];
   if (mark && mark.label != null) {
@@ -78,6 +83,7 @@ function roundTo(value, decimals) {
   return Math.round(value * factor) / factor;
 }
 
+// A quarter of headroom above the largest bar, so the longest mark does not touch the edge.
 function chartScale(chart) {
   const values = chart.bars.map((bar) => Math.abs(bar.value || 0));
   return Math.max(1, ...values, 0) * 1.25;
@@ -87,6 +93,8 @@ function isNumber(label) {
   return String(label).trim() !== '' && Number.isFinite(Number(label));
 }
 
+// One plot frame for line, area, step, scatter and lollipop.
+// A numeric x label is the x value. Any other label sits at 0, 1, 2, ... px and py turn those values into pixels.
 function seriesFrame(chart) {
   const width = 640;
   const height = 250;
@@ -112,6 +120,7 @@ function seriesFrame(chart) {
   };
 }
 
+// Move the mark while the pointer is down. The source is written only when the pointer is released.
 function bindDrag(lib, node, onMove, onEnd) {
   node.call(lib.drag()
     .on('start', (event) => { if (event.sourceEvent) event.sourceEvent.preventDefault(); })
@@ -119,6 +128,7 @@ function bindDrag(lib, node, onMove, onEnd) {
     .on('end', () => { if (!state.editing) onEnd(); }));
 }
 
+// invert runs the scale backwards: pixels come in, a data value goes out, rounded to the column's decimals.
 function pointerValue(lib, event, svg, invert, bar, clamp) {
   const point = lib.pointer(event.sourceEvent, svg);
   const raw = invert(point);
@@ -126,6 +136,7 @@ function pointerValue(lib, event, svg, invert, bar, clamp) {
   return roundTo(clamp(raw), bar.decimals);
 }
 
+// Horizontal bars. scaleLinear maps a value to a width. datum(bar) keeps the path on the rect for the menu and the drag.
 function drawBars(chart) {
   const lib = d3();
   const width = 640;
@@ -159,6 +170,7 @@ function drawBars(chart) {
   return svg.node();
 }
 
+// Vertical bars. scaleBand gives each category a slot. scaleLinear maps the value to a height, and the drag uses y.invert.
 function drawColumns(chart) {
   const lib = d3();
   const width = 640;
@@ -195,6 +207,7 @@ function drawColumns(chart) {
   return svg.node();
 }
 
+// d3.line and d3.area build the path. curveStep makes the staircase. The circle is the mark that can be dragged.
 function drawSeries(chart, type) {
   const lib = d3();
   const frame = seriesFrame(chart);
@@ -246,6 +259,7 @@ function drawSeries(chart, type) {
   return svg.node();
 }
 
+// d3.pie turns values into angles. d3.arc turns an angle into a slice. A donut is the same arc with a hole.
 function drawPie(chart, type) {
   const lib = d3();
   const parts = chart.bars.map((bar) => Math.max(0, bar.value || 0));
@@ -268,11 +282,13 @@ function drawPie(chart, type) {
   return svg.node();
 }
 
+// Spoke `index`, starting at the top. The radar chart does this itself. D3 has no scale for it here.
 function polar(cx, cy, radius, index, count) {
   const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
   return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle), angle };
 }
 
+// Rings and the outline are plain polygons. D3 creates the SVG and the circles.
 function drawRadar(chart) {
   const lib = d3();
   const count = chart.bars.length;
@@ -336,6 +352,7 @@ function seriesLegend(chart) {
   return el('div', { class: 'legend' }, chart.series.map((entry, index) => el('span', {}, [swatch(index), entry.name])));
 }
 
+// Send a patch only when the number changed. The host turns it into the same edit a typed cell sends.
 function postPatch(bar, value) {
   if (String(value) !== String(bar.expected) && String(value) !== String(bar.value)) {
     state.post({
@@ -356,6 +373,7 @@ function drawCategory(chart, type) {
   return drawBars(chart);
 }
 
+// A line-like chart is one shared plot. A bar, column, pie or radar is drawn once per series.
 function renderChart(chart, type) {
   if (chart.error) return el('p', { class: 'missing', text: chart.error });
   const series = (chart.series || []).filter((entry) => entry.bars && entry.bars.length);
@@ -382,6 +400,7 @@ function decimalsOf(values) {
   return Math.max(0, ...values.map((value) => (String(value).split('.')[1] || '').length));
 }
 
+// A mark can be dragged only when Document stored a path. An imported cell has null, so it stays fixed.
 function barsOf(series, labels) {
   const decimals = decimalsOf(series.values);
   return labels.map((label, index) => {
@@ -398,10 +417,12 @@ function barsOf(series, labels) {
   });
 }
 
+// The editor already understands this shape. There is no second way to change the file.
 function toEdit(message) {
   return { type: 'edit', path: message.path, kind: 'atom', header: false, row: 0, col: 0, text: message.value };
 }
 
+// data-chart is the chart node Html wrote. The buttons change the type and paint() builds a new SVG.
 function mountChart(host, node) {
   const model = {
     title: node.name,
@@ -427,6 +448,7 @@ function mount(root) {
   root.querySelectorAll('.chart[data-chart]').forEach((host) => mountChart(host, JSON.parse(host.getAttribute('data-chart'))));
 }
 
+// Runs when this module loads, after the classic D3 script. api is the page's bridge back to the editor.
 if (typeof document !== 'undefined' && document.querySelectorAll && globalThis.d3) {
   state.post = (message) => api.postMessage(toEdit(message));
   mount(document);

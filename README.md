@@ -63,7 +63,7 @@ _Built by developers, readable by everyone._
 
 ## Usage
 
-- VS Code: run `npm run vscode` (needs the `code` command on your PATH). It opens `build/demo`, a copy of `test/fixtures`, in an Extension Development Host. Open an `.mls` file and the Document View appears in the Secondary Side Bar, following your cursor. Choose Trust if VS Code asks, because the extension runs your `.mls` code. Needs VS Code 1.104 or newer.
+- VS Code: run `npm run vscode`. It opens `build/demo`, a copy of `test/fixtures`, in an Extension Development Host, focused on `chart.mls`. The Document View appears in the side bar, following your cursor. Choose Trust if VS Code asks, because the extension runs your `.mls` code. Needs VS Code 1.85 or newer. If the `code` command is not on your PATH, the launcher uses the Visual Studio Code app in `/Applications`.
 - Browser: run `npm run browser` and open the address it prints (http://localhost:8080/ by default). Open an `.mls` or import a CSV, read the document, change the data in View source, and download the `.mls` or `.html`. The use cases in `test/fixtures/usecases/` are preloaded.
 
 ## Layout

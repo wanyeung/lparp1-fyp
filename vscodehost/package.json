@@ -13,7 +13,7 @@
   "private": true,
   "license": "MIT",
   "engines": {
-    "vscode": "^1.104.0"
+    "vscode": "^1.85.0"
   },
   "main": "./src/extension.cjs",
   "activationEvents": [
@@ -33,7 +33,7 @@
       }
     ],
     "viewsContainers": {
-      "secondarySidebar": [
+      "activitybar": [
         {
           "id": "mlstudio",
           "title": "MLscript",

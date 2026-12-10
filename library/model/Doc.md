@@ -167,8 +167,8 @@ document                                    document
 
 - A match keeps its ancestors, so you see where it lives.
 - A match on a block keeps everything under it.
-- A chart is kept when its **source** is picked, so editing a table shows its charts.
-- Nothing picked, or nothing matched, shows the whole tree.
+- A chart is kept when its **source** is picked, so editing a table shows its charts. Other charts stay on the page too, so the cursor does not have to sit on a chart declaration for the bars to be there.
+- Nothing picked, nothing matched, or a cursor that is only inside a note, shows the whole tree. A note introduces the file.
 
 ## Files
 

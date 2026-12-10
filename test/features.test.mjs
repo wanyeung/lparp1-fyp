@@ -92,6 +92,17 @@ test('a chart node follows the cursor like any other, and a missing table shows 
   assert.deepEqual(Document.focus(tree, ['sales']).children.map((n) => n.kind), ['table', 'chart'])
 })
 
+test('a note shows the whole file, and a cursor on another value still keeps the charts', () => {
+  const notes = { kind: 'text', key: 'notes', name: 'notes', path: ['notes'], text: '# Cafe' }
+  const cost = { kind: 'atom', key: 'fixedCost', name: 'fixedCost', path: ['fixedCost'] }
+  const units = { kind: 'chart', key: 'units', name: 'units', source: 'products', chart: 'Bar' }
+  const contribution = { kind: 'chart', key: 'contribution', name: 'contribution', source: 'contributions', chart: 'Bar' }
+  const file = { kind: 'document', children: [notes, cost, units, contribution] }
+  assert.equal(Document.focus(file, ['notes']).children.length, 4)
+  assert.deepEqual(Document.focus(file, ['fixedCost']).children.map((n) => n.kind), ['atom', 'chart', 'chart'])
+  assert.deepEqual(Document.focus(file, ['units']).children.map((n) => n.key), ['units', 'contribution'])
+})
+
 test('a chart point knows the source cell behind it, and a drag becomes an ordinary cell edit', () => {
   const sales = Primitive.make('sales', [['m', 'v'], ['a', 1.5], ['b', 2]])
   const node = Document.tree(Document.custom('D', 'f.mls', [Document.chart('Bar', 'C', 'sales', 'm', ['v'])]), [sales]).children[0]

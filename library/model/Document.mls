@@ -80,9 +80,14 @@ module Document with
 
   fun focusAll(nodes, picked) = nodes.flatMap(node => prune(node, picked))
 
-  // Prunes the tree to the picked keys and keeps their ancestors. Nothing picked, or nothing matched, shows everything.
+  // Prunes the tree to the picked keys and keeps their ancestors.
+  // Nothing picked, nothing matched, or only a note, shows everything: a note introduces the file.
+  // Charts stay on the page wherever the cursor sits, so a chart is not hidden behind its own declaration.
   fun focus(tree, picked) =
     let kept = focusAll(tree.children, picked)
     if picked.length == 0 then tree
     else if kept.length == 0 then tree
-    else { ...tree, children: kept }
+    else if kept.every(node => node.kind == "text") then tree
+    else
+      let extra = tree.children.filter(node => node.kind == "chart" && kept.filter(k => k.key == node.key).length == 0)
+      { ...tree, children: kept.concat(extra) }
