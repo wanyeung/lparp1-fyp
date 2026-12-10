@@ -2,55 +2,58 @@ import "./Source.mls"
 
 module SourceEdit with
 
+  val notLiteral = "That cell is not a plain literal in the source."
+
+  fun fail(error) = { ok: false, error: error }
+
+  fun isBool(t) = t == "true" || t == "false"
+
+  fun isNumber(t) = t != "" && globalThis.Number.isFinite(globalThis.Number(t))
+
+  fun splice(source, span, text) = source.slice(0, span.0) + text + source.slice(span.1)
+
   // Checks the typed text against the type of the old literal and returns the text to write.
   fun literal(old, text) =
     let t = text.trim()
-    if old.startsWith("\"") then { ok: true, text: globalThis.JSON.stringify(text) }
-    else if old == "true" || old == "false" then
-      if t == "true" || t == "false" then { ok: true, text: t } else { ok: false, error: "Enter true or false." }
-    else if t != "" && globalThis.Number.isFinite(globalThis.Number(t)) then { ok: true, text: t }
-    else { ok: false, error: "Enter a number for this cell." }
+    if
+      old.startsWith("\"") then { ok: true, text: globalThis.JSON.stringify(text) }
+      isBool(old) and
+        isBool(t) then { ok: true, text: t }
+        else fail("Enter true or false.")
+      isNumber(t) then { ok: true, text: t }
+      else fail("Enter a number for this cell.")
 
   // Replaces the literal at a path with the typed text, or says why it cannot.
   fun at(source, path, text) =
-    let span = Source.locate(source, path)
-    if span is null then { ok: false, error: "That cell is not a plain literal in the source." }
-    else
-      let old = source.slice(span.0, span.1)
-      if old.startsWith("[") || old.startsWith("{") then { ok: false, error: "That cell is not a plain literal in the source." }
-      else
-        let lit = literal(old, text)
-        if lit.ok then { ok: true, source: source.slice(0, span.0) + lit.text + source.slice(span.1) }
-        else lit
+    if Source.locate(source, path) is
+      null then fail(notLiteral)
+      span and
+        let old = source.slice(span.0, span.1)
+        old.startsWith("[") || old.startsWith("{") then fail(notLiteral)
+        literal(old, text) is lit and
+          lit.ok then { ok: true, source: splice(source, span, lit.text) }
+          else lit
 
-  fun span(b, to) = { name: b.name, isVal: b.isVal, from: b.from, to: to }
+  fun withEnd(b, to) = { ...b, to: to }
 
-  // The top-level `val` and `fun` declarations, in file order, with where each starts.
+  // The top-level `val` and `fun` declarations with the span of each, up to the next one.
   fun blocks(source) =
-    let lines = source.split("\n")
-    let found = []
-    let pos = 0
-    let i = 0
-    while i < lines.length do
-      let line = lines.at(i)
-      if Source.declName(line) != "" then set found = found.concat([{ name: Source.declName(line), isVal: line.startsWith("val "), from: pos }])
-      else ()
-      set pos = pos + line.length + 1
-      set i = i + 1
-    found.map((b, k) => span(b, if k + 1 < found.length then found.at(k + 1).from else source.length))
+    let found = Source.declarations(source)
+    let ends = found.slice(1).map(b => b.from).concat([source.length])
+    found.map((b, k) => withEnd(b, ends.at(k)))
 
   // The next `val` in the given direction, skipping functions.
   fun neighbour(found, i, dir) =
     let k = i + dir
-    while k >= 0 && k < found.length && found.at(k).isVal == false do set k = k + dir
-    if k >= 0 && k < found.length then k else -1
+    while k >= 0 and k < found.length and not found.at(k).isVal do set k += dir
+    if k >= 0 and k < found.length then k else -1
 
   // Swaps a top-level `val` with its neighbour in the text; functions stay where they are.
   fun move(source, name, dir) =
     let found = blocks(source)
     let i = found.findIndex(b => b.name == name && b.isVal)
     let k = if i < 0 then -1 else neighbour(found, i, dir)
-    if k < 0 then { ok: false, error: "There is nothing to swap with in that direction." }
+    if k < 0 then fail("There is nothing to swap with in that direction.")
     else
       let a = found.at(i)
       let b = found.at(k)
@@ -62,17 +65,19 @@ module SourceEdit with
       { ok: true, source: rest.slice(0, spot) + glue + block + rest.slice(spot) }
 
   fun elements(source, path, i) =
-    let span = Source.locate(source, path.concat([i]))
-    if span is null then [] else [source.slice(span.0, span.1)].concat(elements(source, path, i + 1))
+    if Source.locate(source, path.concat([i])) is
+      null then []
+      span then [source.slice(span.0, span.1)].concat(elements(source, path, i + 1))
 
+  // Renames a column. A list or atom has no header row yet, so it is rewritten as a one-column table.
   fun header(source, path, kind, col, text) =
     let name = text.trim()
-    if name == "" then { ok: false, error: "Enter a column name." }
-    else if kind == "table" then at(source, path.concat([0, col]), name)
-    else
-      let span = Source.locate(source, path)
-      if span is null then { ok: false, error: "That value is not a plain literal in the source." }
-      else
-        let cells = if kind == "list" then elements(source, path, 0) else [source.slice(span.0, span.1)]
-        let rows = [globalThis.JSON.stringify([name])].concat(cells.map(c => "[" + c + "]"))
-        { ok: true, source: source.slice(0, span.0) + "[\n  " + rows.join(",\n  ") + "\n]" + source.slice(span.1) }
+    if
+      name == "" then fail("Enter a column name.")
+      kind is "table" then at(source, path.concat([0, col]), name)
+      Source.locate(source, path) is
+        null then fail("That value is not a plain literal in the source.")
+        span then
+          let cells = if kind is "list" then elements(source, path, 0) else [source.slice(span.0, span.1)]
+          let rows = [globalThis.JSON.stringify([name])].concat(cells.map(c => "[" + c + "]"))
+          { ok: true, source: splice(source, span, "[\n  " + rows.join(",\n  ") + "\n]") }
