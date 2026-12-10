@@ -2,37 +2,37 @@ module Csv with
 
   fun value(text) =
     let t = text.trim()
-    if t != "" && globalThis.Number.isFinite(globalThis.Number(t)) then globalThis.Number(t) else text
+    let n = globalThis.Number(t)
+    if t != "" and globalThis.Number.isFinite(n) then n else text
 
+  // Reads CSV text into rows. Quoted fields may hold commas, line breaks and doubled quotes.
   fun parse(text) =
     let rows = mut []
     let row = mut []
     let field = ""
     let quoted = false
-    let i = 0
-    let n = text.length
-    while i < n do
-      let ch = text.charAt(i)
-      if quoted then
-        if ch == "\"" && text.charAt(i + 1) == "\"" then
-          set field = field + "\""
-          set i = i + 1
-        else if ch == "\"" then set quoted = false
-        else set field = field + ch
-      else if ch == "\"" then set quoted = true
-      else if ch == "," then
-        row.push(value(field))
-        set field = ""
-      else if ch == "\n" then
-        row.push(value(field))
-        rows.push(row)
-        set row = mut []
-        set field = ""
-      else if ch == "\r" then ()
-      else set field = field + ch
-      set i = i + 1
-    if field != "" || row.length > 0 then
+    fun endField() =
       row.push(value(field))
+      set field = ""
+    fun endRow() =
+      endField()
       rows.push(row)
-    else ()
+      set row = mut []
+    let i = 0
+    while i < text.length do
+      let ch = text.charAt(i)
+      if
+        quoted and ch == "\"" and text.charAt(i + 1) == "\"" then
+          set field += "\""
+          set i += 1
+        quoted and ch == "\"" then set quoted = false
+        quoted then set field += ch
+        ch is
+          "\"" then set quoted = true
+          "," then endField()
+          "\n" then endRow()
+          "\r" then ()
+        else set field += ch
+      set i += 1
+    if field != "" || row.length > 0 do endRow()
     rows

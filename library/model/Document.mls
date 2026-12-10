@@ -2,9 +2,9 @@ import "./Primitive.mls"
 
 module Document with
 
-  fun use(key) = { kind: "import", key: key, name: key }
-
   fun useAs(key, name) = { kind: "import", key: key, name: name }
+
+  fun use(key) = useAs(key, key)
 
   fun text(markdown) = { kind: "markdown", text: markdown }
 
@@ -14,7 +14,8 @@ module Document with
   fun hidden(p) = p.key.startsWith("_")
 
   // The default document: every top-level value that is not hidden.
-  fun ofFile(file, primitives) = custom(file, file, primitives.filter(p => hidden(p) == false).map(p => use(p.key)))
+  fun ofFile(file, primitives) =
+    custom(file, file, primitives.filter(p => not hidden(p)).map(p => use(p.key)))
 
   fun forFile(documents, file) = documents.filter(d => d.file == file)
 
@@ -25,37 +26,52 @@ module Document with
 
   fun column(grid, y) =
     let col = grid.headers.indexOf(y)
-    { name: y, values: grid.rows.map(row => row.at(col)), paths: grid.rows.map((row, r) => if Primitive.imported(grid) then null else Primitive.cellPath(grid, r, col)) }
+    fun path(r) = if Primitive.imported(grid) then null else Primitive.cellPath(grid, r, col)
+    name: y
+    values: grid.rows.map(row => row.at(col))
+    paths: grid.rows.map((row, r) => path(r))
 
   // Builds a chart node: finds the source table by key, takes the x column as labels and one series per y with each value cell path. A missing table or column gives a `missing` node.
   fun chartNode(key, name, spec, available) =
-    let hits = Primitive.find(available, spec.source).filter(p => p.kind == "table")
-    if hits.length == 0 then missing(key)
-    else if hits.0.headers.indexOf(spec.x) < 0 then missing(key)
-    else
-      { kind: "chart", key: key, name: name, path: [key], chart: spec.chart, source: spec.source, x: spec.x,
-        labels: hits.0.rows.map(row => row.at(hits.0.headers.indexOf(spec.x))),
-        series: spec.ys.map(y => column(hits.0, y)) }
+    if Primitive.find(available, spec.source).filter(p => p.kind == "table") is
+      [grid, ..._] and grid.headers.indexOf(spec.x) is xCol and xCol >= 0 then
+        kind: "chart"
+        key: key
+        name: name
+        path: [key]
+        chart: spec.chart
+        source: spec.source
+        x: spec.x
+        labels: grid.rows.map(row => row.at(xCol))
+        series: spec.ys.map(y => column(grid, y))
+      else missing(key)
 
   fun resolve(p, name, available) =
-    if p.kind == "chart" then chartNode(p.key, name, p.spec, available)
-    else { ...p, name: name, children: p.children.map(c => resolve(c, c.name, available)) }
+    if p.kind is
+      "chart" then chartNode(p.key, name, p.spec, available)
+      else { ...p, name: name, children: p.children.map(c => resolve(c, c.name, available)) }
 
   // Resolves one entry: Markdown, a chart, or an imported node.
   fun item(entry, available) =
-    if entry.kind == "markdown" then { kind: "text", text: entry.text }
-    else if entry.kind == "chart" then chartNode(entry.name, entry.name, entry, available)
-    else
-      let hits = Primitive.find(available, entry.key)
-      if hits.length == 0 then missing(entry.key) else resolve(hits.0, entry.name, available)
+    if
+      entry.kind is
+        "markdown" then { kind: "text", text: entry.text }
+        "chart" then chartNode(entry.name, entry.name, entry, available)
+      Primitive.find(available, entry.key) is
+        [hit, ..._] then resolve(hit, entry.name, available)
+        else missing(entry.key)
 
   // Resolves the entries of a document into the root node of the tree.
   fun tree(document, available) =
-    { kind: "document", key: document.name, name: document.name, path: [], file: document.file,
-      children: document.entries.map(entry => item(entry, available)) }
+    kind: "document"
+    key: document.name
+    name: document.name
+    path: []
+    file: document.file
+    children: document.entries.map(entry => item(entry, available))
 
-  fun named(node) =
-    if node.path is Array then globalThis.Number.isFinite(node.path.at(node.path.length - 1)) == false else false
+  // A record key names a node; a list position does not.
+  fun named(node) = node.path is Array and not globalThis.Number.isFinite(node.path.at(-1))
 
   fun namesOf(node) =
     let own = if named(node) then [node.key] else []
@@ -65,23 +81,17 @@ module Document with
 
   fun names(tree) = namesIn(tree.children)
 
-  fun hit(node, picked) =
-    if picked.includes(node.key) then true
-    else if node.kind == "chart" then picked.includes(node.source)
-    else false
+  fun hit(node, picked) = picked.includes(node.key) || (node.kind == "chart" && picked.includes(node.source))
 
   fun prune(node, picked) =
-    if hit(node, picked) then [node]
-    else if node.children is Array then
-      let kept = focusAll(node.children, picked)
-      if kept.length == 0 then [] else [{ ...node, children: kept }]
-    else []
+    if
+      hit(node, picked) then [node]
+      node.children is Array and focusAll(node.children, picked) is kept and kept.length > 0 then [{ ...node, children: kept }]
+      else []
 
   fun focusAll(nodes, picked) = nodes.flatMap(node => prune(node, picked))
 
   // Prunes the tree to the picked keys and keeps their ancestors. Nothing picked, or nothing matched, shows everything.
   fun focus(tree, picked) =
     let kept = focusAll(tree.children, picked)
-    if picked.length == 0 then tree
-    else if kept.length == 0 then tree
-    else { ...tree, children: kept }
+    if kept.length == 0 then tree else { ...tree, children: kept }
